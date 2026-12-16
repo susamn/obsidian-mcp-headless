@@ -1,0 +1,12 @@
+# Build artifacts
+/bin/
+/obsidian-mcp
+*.test
+*.out
+
+# Local secrets & state
+.env
+*.env
+!*.env.example
+state/
+oauth.json
