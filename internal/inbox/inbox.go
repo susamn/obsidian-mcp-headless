@@ -83,6 +83,7 @@ type CreateNoteRequest struct {
 	Published      string
 	Description    string
 	Tags           []string
+	Template       string
 	DownloadImages *bool
 }
 
@@ -118,6 +119,16 @@ func (w *Writer) CreateNote(ctx context.Context, req CreateNoteRequest) (CreateN
 	body := strings.TrimSpace(req.Content)
 	if body == "" {
 		return CreateNoteResult{}, errors.New("content is required")
+	}
+
+	if tpl := strings.TrimSpace(req.Template); tpl != "" {
+		tplBody, err := w.loadTemplateBody(tpl)
+		if err != nil {
+			return CreateNoteResult{}, err
+		}
+		if tplBody != "" {
+			body = tplBody + "\n\n" + body
+		}
 	}
 
 	// Default download_images to true so articles/clippings load locally from Inbox/attachments.
@@ -532,6 +543,9 @@ func detectMedia(data []byte, filenameHint, contentTypeHint string) (mediaInfo, 
 func buildFrontmatter(cType, title string, req CreateNoteRequest) map[string]any {
 	today := time.Now().Format("2006-01-02")
 	tags := cleanTags(req.Tags)
+	if strings.TrimSpace(req.SourceURL) != "" && !containsString(tags, "external") {
+		tags = append(tags, "external")
+	}
 
 	if cType == "clipping" {
 		if !containsString(tags, "clippings") {
