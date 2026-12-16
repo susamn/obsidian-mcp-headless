@@ -37,11 +37,54 @@ cp deploy/obsidian-mcp.socket deploy/obsidian-mcp.service ~/.config/systemd/user
 systemctl --user daemon-reload
 systemctl --user enable --now obsidian-mcp.socket
 
-# Expose on both Tailscale LAN and public HTTPS
-tailscale funnel --bg http://127.0.0.1:8765
+# Expose on both Tailscale LAN and public HTTPS (persists across reboots)
+sudo tailscale funnel --bg http://127.0.0.1:8765
+
+# Ensure user services start at boot without an active SSH session
+sudo loginctl enable-linger "$USER"
+
+# Verify
+curl -sS https://northstar.tail5306d3.ts.net/health
+curl -sS https://northstar.tail5306d3.ts.net/.well-known/oauth-protected-resource
 ```
 
+## Service Management (Daemon & Boot Startup)
+
+The daemon runs as a startup-enabled `systemd --user` socket-activated service: `obsidian-mcp.socket` listens continuously on `127.0.0.1:8765` (**0 MiB idle**), wakes `obsidian-mcp.service` on demand (**~2 MiB active**, `MemoryMax=48M`), and sleeps again after `OBSIDIAN_MCP_IDLE_TIMEOUT` (default `5m`).
+
+```bash
+# Start (arms the socket to auto-wake on incoming requests)
+systemctl --user start obsidian-mcp.socket
+
+# Stop completely (stop both socket and service so requests don't re-wake it)
+systemctl --user stop obsidian-mcp.socket obsidian-mcp.service
+
+# Restart (after rebuilding the binary or editing ~/.config/obsidian-mcp/env)
+systemctl --user restart obsidian-mcp.service
+
+# Check status and current memory usage
+systemctl --user status obsidian-mcp.socket obsidian-mcp.service
+
+# Follow live logs
+journalctl --user -u obsidian-mcp.service -f
+
+# Disable startup on boot and stop now
+systemctl --user disable --now obsidian-mcp.socket obsidian-mcp.service
+
+# Re-enable startup on boot
+systemctl --user enable --now obsidian-mcp.socket
+```
+
+> **Optional always-on mode:** To keep the binary resident 24/7 instead of sleeping after 5 min idle, set `OBSIDIAN_MCP_IDLE_TIMEOUT=0` in `~/.config/obsidian-mcp/env`, change `Restart=on-failure` in `obsidian-mcp.service`, and run `systemctl --user enable --now obsidian-mcp.service`.
+
+## MCP Tools
+
+- **Read-only (entire vault, `.obsidian/` blocked):** `list_folders`, `list_notes`, `read_note`, `search_notes`, `query_frontmatter`, `get_backlinks`, `list_tags`, `list_attachments`
+- **Create-only (`Inbox/` only, never overwrites):** `create_inbox_note`, `save_attachment`
+
 ## Connect Agents
+
+Credentials are stored in `~/.config/obsidian-mcp/env` (`chmod 600`):
 
 - **Endpoint URL:** `https://northstar.tail5306d3.ts.net/mcp`
 - **Claude.ai / ChatGPT Connectors:** Add custom MCP server URL `https://northstar.tail5306d3.ts.net/mcp` → complete browser OAuth approval with `OBSIDIAN_MCP_OAUTH_PASSWORD`.
