@@ -17,6 +17,8 @@ func TestMCPStreamableHTTPFlow(t *testing.T) {
 	vaultDir := t.TempDir()
 	stateDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(vaultDir, "Dashboard.md"), []byte("# Home\nWelcome to vault.\n"), 0644)
+	_ = os.MkdirAll(filepath.Join(vaultDir, "Inbox/attachments"), 0755)
+	_ = os.WriteFile(filepath.Join(vaultDir, "Inbox/attachments/pic.png"), []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d}, 0644)
 
 	srv := NewServer(vault.NewReader(vaultDir), inbox.NewWriter(vaultDir, stateDir, 2*1024*1024, 10*1024*1024))
 
@@ -37,8 +39,14 @@ func TestMCPStreamableHTTPFlow(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 10 {
-		t.Fatalf("expected 10 tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 19 {
+		t.Fatalf("expected 19 tools, got %d", len(listResp.Result.Tools))
+	}
+
+	// Read image returns native MCP image content block
+	rec = postJSON(srv, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_image","arguments":{"path":"pic.png"}}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":"image"`) || !strings.Contains(rec.Body.String(), `"mimeType":"image/png"`) {
+		t.Fatalf("read_image MCP block failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Read note
