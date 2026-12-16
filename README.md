@@ -114,9 +114,9 @@ When any notice is active, MCP tool responses include a top-level `"notice"` obj
 
 ## MCP Tools
 
-- **Read-only (entire vault, `.obsidian/` blocked — 16 tools):**
+- **Read-only (entire vault, `.obsidian/` blocked — 17 tools):**
   - Orientation & Browse: `get_vault_overview`, `list_folders`, `list_notes`, `list_tags`, `list_templates`, `list_attachments`
-  - Reading (token-efficient & multimodal): `read_note` *(auto-strips `.excalidraw.md` drawing JSON)*, `read_notes_batch`, `get_note_outline`, `read_section`, `read_image` *(native MCP image block, ≤ 2 MiB)*
+  - Reading (exact ID, token-efficient & multimodal): `read_note_by_id` *(exact frontmatter `id` lookup, zero fuzzy search)*, `read_note` *(auto-strips `.excalidraw.md` drawing JSON)*, `read_notes_batch`, `get_note_outline`, `read_section`, `read_image` *(native MCP image block, ≤ 2 MiB)*
   - Search & Graph: `search_notes`, `query_frontmatter`, `get_backlinks`, `get_note_graph`, `find_tasks`
 - **Create-only (`Inbox/` only, never overwrites — 3 tools):**
   - `create_inbox_note` *(supports `Templates/` and auto-tags `#external` on `source_url`)*, `clip_url` *(SSRF-safe HTML→Markdown + image localization)*, `save_attachment`
