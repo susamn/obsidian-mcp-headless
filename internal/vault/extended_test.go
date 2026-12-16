@@ -84,4 +84,19 @@ func TestExtendedVaultTools(t *testing.T) {
 	if err != nil || img.MimeType != "image/png" || img.Base64 == "" {
 		t.Fatalf("unexpected ReadImage result: %+v err=%v", img, err)
 	}
+
+	// 9. ReadNoteByID (exact match, case-insensitive, missing, duplicate)
+	mustWrite("Learn/Exact.md", []byte("---\nid: q7x0\n---\nExact ID note.\n"))
+	mustWrite("Learn/Other.md", []byte("---\nid: q7x01\n---\nLonger ID must NOT fuzzy-match q7x0.\n"))
+	byID, err := r.ReadNoteByID("Q7X0", false)
+	if err != nil || byID.Path != "Learn/Exact.md" || byID.ID != "q7x0" || !strings.Contains(byID.Content, "Exact ID note.") {
+		t.Fatalf("ReadNoteByID exact match failed: %+v err=%v", byID, err)
+	}
+	if _, err := r.ReadNoteByID("missing", false); err == nil {
+		t.Fatal("expected error for missing note id")
+	}
+	mustWrite("Learn/Dup.md", []byte("---\nid: q7x0\n---\nDuplicate.\n"))
+	if _, err := r.ReadNoteByID("q7x0", false); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected duplicate id error, got %v", err)
+	}
 }

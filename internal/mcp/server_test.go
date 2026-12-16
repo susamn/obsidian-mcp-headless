@@ -17,7 +17,7 @@ import (
 func TestMCPStreamableHTTPFlow(t *testing.T) {
 	vaultDir := t.TempDir()
 	stateDir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(vaultDir, "Dashboard.md"), []byte("# Home\nWelcome to vault.\n"), 0644)
+	_ = os.WriteFile(filepath.Join(vaultDir, "Dashboard.md"), []byte("---\nid: q7x0\n---\n# Home\nWelcome to vault.\n"), 0644)
 	_ = os.MkdirAll(filepath.Join(vaultDir, "Inbox/attachments"), 0755)
 	_ = os.WriteFile(filepath.Join(vaultDir, "Inbox/attachments/pic.png"), []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d}, 0644)
 
@@ -40,8 +40,14 @@ func TestMCPStreamableHTTPFlow(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 19 {
-		t.Fatalf("expected 19 tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 20 {
+		t.Fatalf("expected 20 tools, got %d", len(listResp.Result.Tools))
+	}
+
+	// Read note by exact frontmatter id
+	rec = postJSON(srv, `{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"read_note_by_id","arguments":{"id":"q7x0"}}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Welcome to vault.") || !strings.Contains(rec.Body.String(), "q7x0") {
+		t.Fatalf("read_note_by_id failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Read image returns native MCP image content block
