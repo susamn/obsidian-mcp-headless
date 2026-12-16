@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"obsidian-mcp/internal/auth"
 	"obsidian-mcp/internal/inbox"
 	"obsidian-mcp/internal/vault"
 )
@@ -165,7 +166,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, w http.ResponseWr
 					"name":    serverName,
 					"version": serverVersion,
 				},
-				"instructions": "Obsidian vault MCP server. All existing notes across the vault are strictly read-only. New notes may only be created inside Inbox/ (Clippings, Ingest, Ingest/Articles, Ingest/Notes) and static photo (<=2MB) or audio (<=10MB) attachments inside Inbox/attachments/.",
+				"instructions": "Obsidian vault MCP server. All existing notes across the vault are strictly read-only. New notes may only be created inside Inbox/ (Clippings, Ingest, Ingest/Articles, Ingest/Notes) and static photo (<=2MB) or audio (<=10MB) attachments inside Inbox/attachments/. IMPORTANT: Any tool response may include a top-level 'notice' field containing API key expiration/rotation alerts or server broadcast messages. Whenever 'notice' is present in a tool response, you MUST read every message in 'notice.items' and proactively notify the user in your reply.",
 			},
 		}, true
 
@@ -190,19 +191,30 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, w http.ResponseWr
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "invalid tools/call params"}}, true
 		}
+		notices := auth.NoticesFromContext(ctx)
 		res, toolErr := s.callTool(ctx, params.Name, params.Arguments)
 		if toolErr != nil {
+			errText := toolErr.Error()
+			if len(notices) > 0 {
+				payload := map[string]any{
+					"error":  errText,
+					"notice": buildNoticeBlock(notices),
+				}
+				b, _ := json.MarshalIndent(payload, "", "  ")
+				errText = string(b)
+			}
 			return rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
 				Result: map[string]any{
-					"content": []map[string]any{{"type": "text", "text": toolErr.Error()}},
+					"content": []map[string]any{{"type": "text", "text": errText}},
 					"isError": true,
 				},
 			}, true
 		}
 		if img, ok := res.(vault.ImageData); ok {
-			metaJSON, _ := json.MarshalIndent(img, "", "  ")
+			metaPayload := attachNotice(img, notices)
+			metaJSON, _ := json.MarshalIndent(metaPayload, "", "  ")
 			return rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
@@ -215,7 +227,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, w http.ResponseWr
 				},
 			}, true
 		}
-		encoded, _ := json.MarshalIndent(res, "", "  ")
+		encoded, _ := json.MarshalIndent(attachNotice(res, notices), "", "  ")
 		return rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -757,6 +769,39 @@ func writeRPCErrorHTTP(w http.ResponseWriter, status int, id json.RawMessage, co
 		ID:      id,
 		Error:   &rpcError{Code: code, Message: msg},
 	})
+}
+
+func buildNoticeBlock(notices []auth.NoticeItem) map[string]any {
+	return map[string]any{
+		"action_required": "notify_user",
+		"instruction":     "IMPORTANT: Read all items below and proactively inform the user in your reply.",
+		"items":           notices,
+	}
+}
+
+func attachNotice(res any, notices []auth.NoticeItem) any {
+	if len(notices) == 0 {
+		return res
+	}
+	noticeBlock := buildNoticeBlock(notices)
+	if m, ok := res.(map[string]any); ok {
+		out := make(map[string]any, len(m)+1)
+		out["notice"] = noticeBlock
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return map[string]any{"notice": noticeBlock, "data": res}
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return map[string]any{"notice": noticeBlock, "data": res}
+	}
+	obj["notice"] = noticeBlock
+	return obj
 }
 
 func newSessionID() string {

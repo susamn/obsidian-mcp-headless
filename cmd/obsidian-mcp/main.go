@@ -37,6 +37,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("auth init error: %v", err)
 	}
+	if err := authProvider.ConfigureKeyPolicy(auth.KeyPolicy{
+		AutoRotate:      cfg.KeyAutoRotate,
+		RotationDays:    cfg.KeyRotationDays,
+		WarnDays:        cfg.KeyWarnDays,
+		GraceHours:      cfg.KeyGraceHours,
+		EnvFilePath:     cfg.EnvFilePath,
+		BroadcastNotice: cfg.BroadcastNotice,
+		BroadcastFile:   cfg.BroadcastFile,
+	}); err != nil {
+		log.Fatalf("key policy init error: %v", err)
+	}
 
 	vaultReader := vault.NewReader(cfg.VaultPath)
 	inboxWriter := inbox.NewWriter(cfg.VaultPath, cfg.StateDir, cfg.MaxImageBytes, cfg.MaxAudioBytes)
