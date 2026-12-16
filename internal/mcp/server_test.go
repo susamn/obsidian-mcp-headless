@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"obsidian-mcp/internal/auth"
 	"obsidian-mcp/internal/inbox"
 	"obsidian-mcp/internal/vault"
 )
@@ -59,6 +60,24 @@ func TestMCPStreamableHTTPFlow(t *testing.T) {
 	rec = postJSON(srv, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_inbox_note","arguments":{"content_type":"clipping","title":"MCP Spec","content":"Great spec.","source_url":"https://modelcontextprotocol.io"}}}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Inbox/Clippings/MCP Spec.md") {
 		t.Fatalf("create_inbox_note failed: %d %s", rec.Code, rec.Body.String())
+	}
+	// Verify notice injection inside MCP tool response payload
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"read_note","arguments":{"path":"Dashboard"}}}`))
+	req = req.WithContext(auth.WithNotices(req.Context(), []auth.NoticeItem{
+		{Level: "warning", Code: "api_key_expiring", Message: "Key expires in 3 days"},
+	}))
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	var toolResp struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &toolResp)
+	if rec.Code != http.StatusOK || len(toolResp.Result.Content) == 0 || !strings.Contains(toolResp.Result.Content[0].Text, `"notice"`) || !strings.Contains(toolResp.Result.Content[0].Text, "Key expires in 3 days") {
+		t.Fatalf("expected notice block in MCP tool response, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 
