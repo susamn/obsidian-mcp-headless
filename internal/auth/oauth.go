@@ -32,10 +32,14 @@ const (
 type Provider struct {
 	publicURL     string
 	statePath     string
-	bearerHash    [32]byte
+	keysPath      string
+	bearerHashHex string
 	hasBearer     bool
 	passwordHash  [32]byte
 	hasPassword   bool
+	keyPolicy     KeyPolicy
+	keyState      keyState
+	nowFn         func() time.Time
 	mu            sync.Mutex
 	state         persistedState
 	authCodes     map[string]authCodeRecord
@@ -91,7 +95,7 @@ func NewProvider(publicURL, stateDir, bearerToken, oauthPassword string) (*Provi
 		},
 	}
 	if bearerToken != "" {
-		p.bearerHash = sha256.Sum256([]byte(bearerToken))
+		p.bearerHashHex = sha256Hex(bearerToken)
 		p.hasBearer = true
 	}
 	if oauthPassword != "" {
@@ -117,41 +121,21 @@ func (p *Provider) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		if !p.VerifyToken(token) {
-			p.writeUnauthorized(w, "invalid or expired token")
+		ok, errDesc, notices := p.verifyRequestToken(token)
+		if !ok {
+			p.writeUnauthorized(w, errDesc)
 			return
+		}
+		if len(notices) > 0 {
+			r = r.WithContext(WithNotices(r.Context(), notices))
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
 func (p *Provider) VerifyToken(token string) bool {
-	if token == "" {
-		return false
-	}
-	sum := sha256.Sum256([]byte(token))
-
-	// 1. Static Bearer token (for CLI / IDE / Tailscale / custom agents)
-	if p.hasBearer && subtle.ConstantTimeCompare(sum[:], p.bearerHash[:]) == 1 {
-		return true
-	}
-
-	// 2. OAuth 2.1 access token (for Claude.ai / ChatGPT / OAuth clients)
-	key := hex.EncodeToString(sum[:])
-	now := time.Now().Unix()
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	rec, ok := p.state.AccessTokens[key]
-	if !ok {
-		return false
-	}
-	if rec.ExpiresAt > 0 && now > rec.ExpiresAt {
-		delete(p.state.AccessTokens, key)
-		_ = p.saveStateLocked()
-		return false
-	}
-	return true
+	ok, _, _ := p.verifyRequestToken(token)
+	return ok
 }
 
 func (p *Provider) RegisterRoutes(mux *http.ServeMux) {
