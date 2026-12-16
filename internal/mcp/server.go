@@ -166,7 +166,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, w http.ResponseWr
 					"name":    serverName,
 					"version": serverVersion,
 				},
-				"instructions": "Obsidian vault MCP server. All existing notes across the vault are strictly read-only. New notes may only be created inside Inbox/ (Clippings, Ingest, Ingest/Articles, Ingest/Notes) and static photo (<=2MB) or audio (<=10MB) attachments inside Inbox/attachments/. IMPORTANT: Any tool response may include a top-level 'notice' field containing API key expiration/rotation alerts or server broadcast messages. Whenever 'notice' is present in a tool response, you MUST read every message in 'notice.items' and proactively notify the user in your reply.",
+				"instructions": "Obsidian vault MCP server. All existing notes across the vault are strictly read-only. New notes may only be created inside Inbox/ (Clippings, Ingest, Ingest/Articles, Ingest/Notes) and static photo (<=2MB) or audio (<=10MB) attachments inside Inbox/attachments/. NOTE IDs: Notes have a frontmatter 'id' property (e.g. 'q7x0'). Whenever the user provides a note ID to read or look up a specific note, ALWAYS use 'read_note_by_id' directly instead of 'search_notes' or fuzzy search. IMPORTANT: Any tool response may include a top-level 'notice' field containing API key expiration/rotation alerts or server broadcast messages. Whenever 'notice' is present in a tool response, you MUST read every message in 'notice.items' and proactively notify the user in your reply.",
 			},
 		}, true
 
@@ -286,6 +286,20 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			return nil, err
 		}
 		return map[string]any{"notes": notes, "returned": len(notes), "total": total}, nil
+
+	case "read_note_by_id":
+		var a struct {
+			ID               string `json:"id"`
+			IncludeBacklinks *bool  `json:"include_backlinks"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		includeBL := true
+		if a.IncludeBacklinks != nil {
+			includeBL = *a.IncludeBacklinks
+		}
+		return s.vault.ReadNoteByID(a.ID, includeBL)
 
 	case "read_note":
 		var a struct {
@@ -549,8 +563,21 @@ func toolCatalog() []toolDefinition {
 			},
 		},
 		{
+			Name:        "read_note_by_id",
+			Description: "Directly look up and read the EXACT markdown note matching its frontmatter 'id' property (e.g. id='q7x0'), without fuzzy or full-text search. ALWAYS use this tool instead of search_notes or query_frontmatter whenever the user provides a note ID or short alphanumeric note identifier. Returns full markdown, frontmatter, tags, outgoing wikilinks, and optional backlinks (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id":                map[string]any{"type": "string", "description": "Exact frontmatter id of the note (e.g. 'q7x0', 'bwm2')."},
+					"include_backlinks": map[string]any{"type": "boolean", "description": "Whether to compute incoming backlinks (default true)."},
+				},
+			},
+		},
+		{
 			Name:        "read_note",
-			Description: "Read a markdown note by exact relative path or Obsidian shortest-path note name, including YAML frontmatter, tags, outgoing wikilinks, and backlinks. Strips compressed drawing JSON from .excalidraw.md notes (read-only).",
+			Description: "Read a markdown note by exact relative path or Obsidian shortest-path note name, including YAML frontmatter, tags, outgoing wikilinks, and backlinks. Strips compressed drawing JSON from .excalidraw.md notes. If the user provides a frontmatter note id (e.g. 'q7x0'), use read_note_by_id instead (read-only).",
 			Annotations: readOnly,
 			InputSchema: map[string]any{
 				"type":     "object",
@@ -646,7 +673,7 @@ func toolCatalog() []toolDefinition {
 		},
 		{
 			Name:        "search_notes",
-			Description: "Full-text search across note titles, frontmatter, and content with relevance ranking and snippets (read-only).",
+			Description: "Full-text search across note titles, frontmatter, and content with relevance ranking and snippets. Do NOT use this when the user provides a note id (e.g. 'q7x0')—use read_note_by_id for exact lookup instead (read-only).",
 			Annotations: readOnly,
 			InputSchema: map[string]any{
 				"type":     "object",
