@@ -322,6 +322,10 @@ func (r *Reader) ReadNote(noteRef string, includeBacklinks bool) (NoteDetail, er
 		return NoteDetail{}, err
 	}
 	fm, body := parseFrontmatter(data)
+	content := string(data)
+	if strings.HasSuffix(strings.ToLower(relPath), ".excalidraw.md") {
+		content = stripExcalidrawDrawingData(content)
+	}
 	detail := NoteDetail{
 		Path:        relPath,
 		Title:       noteTitle(relPath, fm),
@@ -330,7 +334,7 @@ func (r *Reader) ReadNote(noteRef string, includeBacklinks bool) (NoteDetail, er
 		Frontmatter: fm,
 		Tags:        extractTags(fm, body),
 		Links:       extractWikiLinks(body),
-		Content:     string(data),
+		Content:     content,
 	}
 	if includeBacklinks {
 		bl, _ := r.GetBacklinks(relPath)
