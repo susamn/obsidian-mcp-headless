@@ -1,0 +1,19 @@
+[Unit]
+Description=Obsidian Vault MCP Server (Low-Memory Go)
+Requires=obsidian-mcp.socket
+After=network-online.target obsidian-sync.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/obsidian-mcp/env
+Environment=GOMEMLIMIT=32MiB
+Environment=GOGC=25
+ExecStart=/home/susamn/workspace/services/obsidian-mcp/bin/obsidian-mcp
+Restart=no
+MemoryMax=48M
+CPUQuota=50%
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

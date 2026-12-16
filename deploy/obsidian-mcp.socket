@@ -1,0 +1,10 @@
+[Unit]
+Description=Obsidian MCP Socket (on-demand activation)
+
+[Socket]
+ListenStream=127.0.0.1:8765
+Accept=no
+ReusePort=true
+
+[Install]
+WantedBy=sockets.target
