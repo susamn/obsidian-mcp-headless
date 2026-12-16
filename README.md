@@ -16,8 +16,9 @@ Ultra-low-memory Go MCP server (Streamable HTTP) for a headless Obsidian Sync va
   - Validated by magic bytes; remote downloads use an SSRF-safe HTTP client.
   - Articles/clippings automatically localize remote image URLs into `Inbox/attachments/` and rewrite them to Obsidian `![[filename]]` wikilinks.
 - **Dual Auth on one URL:**
-  - **Bearer token** (`Authorization: Bearer <token>`) for CLI/IDE/Tailscale agents.
+  - **Bearer token** (`Authorization: Bearer <token>`) for CLI/IDE/Tailscale agents, with optional flag-driven **auto-rotation** (default every 30 days, 7-day expiry warning, 48-hour grace period).
   - **OAuth 2.1** (RFC 9728/8414 discovery, DCR `/oauth/register`, PKCE `S256`, refresh rotation, password approval screen) for Claude.ai / ChatGPT web & mobile connectors.
+- **Agent Broadcast & Expiry Notices:** Any active key expiry/rotation alert or custom broadcast (`~/.config/obsidian-mcp/broadcast.txt` or `OBSIDIAN_MCP_BROADCAST_NOTICE`) is attached under a top-level `"notice"` key in tool responses, and MCP `initialize` instructions direct agents to notify the user.
 
 ## Build & Test
 
@@ -77,6 +78,39 @@ systemctl --user enable --now obsidian-mcp.socket
 ```
 
 > **Optional always-on mode:** To keep the binary resident 24/7 instead of sleeping after 5 min idle, set `OBSIDIAN_MCP_IDLE_TIMEOUT=0` in `~/.config/obsidian-mcp/env`, change `Restart=on-failure` in `obsidian-mcp.service`, and run `systemctl --user enable --now obsidian-mcp.service`.
+
+## API Key Rotation & Broadcast Notices
+
+Configured in `~/.config/obsidian-mcp/env`:
+- `OBSIDIAN_MCP_KEY_AUTO_ROTATE=true` — enable/disable automatic Bearer key rotation.
+- `OBSIDIAN_MCP_KEY_ROTATION_DAYS=30` — rotate every N days (checked lazily on request; updates `OBSIDIAN_MCP_BEARER_TOKEN` in `OBSIDIAN_MCP_ENV_FILE` atomically before committing so lockout cannot happen).
+- `OBSIDIAN_MCP_KEY_WARN_DAYS=7` — include a `warning` expiry countdown inside `"notice"` N days before rotation.
+- `OBSIDIAN_MCP_KEY_GRACE_HOURS=48` — keep the previous key working for N hours after rotation while returning an `urgent` notice instructing the agent to tell you to update your key.
+- **Custom broadcasts (no restart needed):**
+  ```bash
+  # Send a broadcast to all connected agents on their next tool call
+  echo "Vault maintenance tonight at 23:00 UTC" > ~/.config/obsidian-mcp/broadcast.txt
+
+  # Clear the broadcast
+  rm -f ~/.config/obsidian-mcp/broadcast.txt
+  ```
+
+When any notice is active, MCP tool responses include a top-level `"notice"` object:
+```json
+{
+  "notice": {
+    "action_required": "notify_user",
+    "instruction": "IMPORTANT: Read all items below and proactively inform the user in your reply.",
+    "items": [
+      {
+        "level": "warning",
+        "code": "api_key_expiring",
+        "message": "Obsidian MCP Bearer API key will expire and auto-rotate in 5 days..."
+      }
+    ]
+  }
+}
+```
 
 ## MCP Tools
 
