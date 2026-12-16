@@ -3,6 +3,7 @@
 Ultra-low-memory Go MCP server (Streamable HTTP) for a headless Obsidian Sync vault.
 
 - **Memory footprint:** ~2–12 MiB RSS while active, **0 MiB RSS when idle** via `systemd --user` socket activation + 5-minute idle auto-shutdown.
+- **No semantic/embedding engine:** Pure lexical & structural Go parsing on-demand (zero vector DB, zero local LLM/embedding models, zero background indexer).
 - **Read-only vault access:** All notes across the vault are read-only; `.obsidian/` and hidden dotfiles are completely blocked.
 - **Create-only `Inbox/` writes:** New notes only (atomic create, never overwrites/edits/deletes):
   - `clipping` → `Inbox/Clippings/`
@@ -79,8 +80,12 @@ systemctl --user enable --now obsidian-mcp.socket
 
 ## MCP Tools
 
-- **Read-only (entire vault, `.obsidian/` blocked):** `list_folders`, `list_notes`, `read_note`, `search_notes`, `query_frontmatter`, `get_backlinks`, `list_tags`, `list_attachments`
-- **Create-only (`Inbox/` only, never overwrites):** `create_inbox_note`, `save_attachment`
+- **Read-only (entire vault, `.obsidian/` blocked — 16 tools):**
+  - Orientation & Browse: `get_vault_overview`, `list_folders`, `list_notes`, `list_tags`, `list_templates`, `list_attachments`
+  - Reading (token-efficient & multimodal): `read_note` *(auto-strips `.excalidraw.md` drawing JSON)*, `read_notes_batch`, `get_note_outline`, `read_section`, `read_image` *(native MCP image block, ≤ 2 MiB)*
+  - Search & Graph: `search_notes`, `query_frontmatter`, `get_backlinks`, `get_note_graph`, `find_tasks`
+- **Create-only (`Inbox/` only, never overwrites — 3 tools):**
+  - `create_inbox_note` *(supports `Templates/` and auto-tags `#external` on `source_url`)*, `clip_url` *(SSRF-safe HTML→Markdown + image localization)*, `save_attachment`
 
 ## Connect Agents
 
