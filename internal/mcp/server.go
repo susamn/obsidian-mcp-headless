@@ -201,6 +201,20 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, w http.ResponseWr
 				},
 			}, true
 		}
+		if img, ok := res.(vault.ImageData); ok {
+			metaJSON, _ := json.MarshalIndent(img, "", "  ")
+			return rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"content": []map[string]any{
+						{"type": "text", "text": string(metaJSON)},
+						{"type": "image", "data": img.Base64, "mimeType": img.MimeType},
+					},
+					"isError": false,
+				},
+			}, true
+		}
 		encoded, _ := json.MarshalIndent(res, "", "  ")
 		return rpcResponse{
 			JSONRPC: "2.0",
@@ -229,6 +243,9 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	}
 
 	switch name {
+	case "get_vault_overview":
+		return s.vault.GetVaultOverview()
+
 	case "list_folders":
 		var a struct {
 			Path string `json:"path"`
@@ -271,6 +288,81 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			includeBL = *a.IncludeBacklinks
 		}
 		return s.vault.ReadNote(a.Path, includeBL)
+
+	case "read_notes_batch":
+		var a struct {
+			Paths    []string `json:"paths"`
+			MaxChars int      `json:"max_chars_per_note"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		items, err := s.vault.ReadNotesBatch(a.Paths, a.MaxChars)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"notes": items, "count": len(items)}, nil
+
+	case "get_note_outline":
+		var a struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		return s.vault.GetNoteOutline(a.Path)
+
+	case "read_section":
+		var a struct {
+			Path    string `json:"path"`
+			Heading string `json:"heading"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		return s.vault.ReadSection(a.Path, a.Heading)
+
+	case "read_image":
+		var a struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		return s.vault.ReadImage(a.Path, 0)
+
+	case "find_tasks":
+		var a struct {
+			Status string `json:"status"`
+			Folder string `json:"folder"`
+			Tag    string `json:"tag"`
+			Limit  int    `json:"limit"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		tasks, err := s.vault.FindTasks(a.Status, a.Folder, a.Tag, a.Limit)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"tasks": tasks, "count": len(tasks)}, nil
+
+	case "get_note_graph":
+		var a struct {
+			Note  string `json:"note"`
+			Depth int    `json:"depth"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		return s.vault.GetNoteGraph(a.Note, a.Depth)
+
+	case "list_templates":
+		items, err := s.vault.ListTemplates()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"templates": items, "count": len(items)}, nil
 
 	case "search_notes":
 		var a struct {
@@ -348,6 +440,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			Published      string   `json:"published"`
 			Description    string   `json:"description"`
 			Tags           []string `json:"tags"`
+			Template       string   `json:"template"`
 			DownloadImages *bool    `json:"download_images"`
 		}
 		if err := json.Unmarshal(rawArgs, &a); err != nil {
@@ -362,6 +455,28 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			Published:      a.Published,
 			Description:    a.Description,
 			Tags:           a.Tags,
+			Template:       a.Template,
+			DownloadImages: a.DownloadImages,
+		})
+
+	case "clip_url":
+		var a struct {
+			URL            string   `json:"url"`
+			ContentType    string   `json:"content_type"`
+			Title          string   `json:"title"`
+			Tags           []string `json:"tags"`
+			Notes          string   `json:"notes"`
+			DownloadImages *bool    `json:"download_images"`
+		}
+		if err := json.Unmarshal(rawArgs, &a); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+		return s.inbox.ClipURL(ctx, inbox.ClipURLRequest{
+			URL:            a.URL,
+			ContentType:    a.ContentType,
+			Title:          a.Title,
+			Tags:           a.Tags,
+			Notes:          a.Notes,
 			DownloadImages: a.DownloadImages,
 		})
 
@@ -391,6 +506,12 @@ func toolCatalog() []toolDefinition {
 
 	return []toolDefinition{
 		{
+			Name:        "get_vault_overview",
+			Description: "One-call orientation for the vault: returns Navigate.md conventions, top-level folders with note counts, top tags, recently modified notes, and available template names (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
 			Name:        "list_folders",
 			Description: "List folders in the Obsidian vault along with markdown note counts (read-only).",
 			Annotations: readOnly,
@@ -417,7 +538,7 @@ func toolCatalog() []toolDefinition {
 		},
 		{
 			Name:        "read_note",
-			Description: "Read a markdown note by exact relative path or Obsidian shortest-path note name, including YAML frontmatter, tags, outgoing wikilinks, and backlinks (read-only).",
+			Description: "Read a markdown note by exact relative path or Obsidian shortest-path note name, including YAML frontmatter, tags, outgoing wikilinks, and backlinks. Strips compressed drawing JSON from .excalidraw.md notes (read-only).",
 			Annotations: readOnly,
 			InputSchema: map[string]any{
 				"type":     "object",
@@ -427,6 +548,89 @@ func toolCatalog() []toolDefinition {
 					"include_backlinks": map[string]any{"type": "boolean", "description": "Whether to compute incoming backlinks (default true)."},
 				},
 			},
+		},
+		{
+			Name:        "read_notes_batch",
+			Description: "Read up to 10 notes in a single call to reduce round-trips, with optional per-note character cap (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"paths"},
+				"properties": map[string]any{
+					"paths":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of relative paths or shortest-path note names (max 10)."},
+					"max_chars_per_note": map[string]any{"type": "integer", "description": "Optional max characters returned per note (default 8000, max 50000)."},
+				},
+			},
+		},
+		{
+			Name:        "get_note_outline",
+			Description: "Inspect the markdown heading structure (# / ## / ###), line numbers, and section sizes of a note without loading its full body (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"path"},
+				"properties": map[string]any{
+					"path": map[string]any{"type": "string", "description": "Relative path or note name."},
+				},
+			},
+		},
+		{
+			Name:        "read_section",
+			Description: "Read a single heading section from a markdown note (up to the next heading of the same or higher level) to save context tokens (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"path", "heading"},
+				"properties": map[string]any{
+					"path":    map[string]any{"type": "string", "description": "Relative path or note name."},
+					"heading": map[string]any{"type": "string", "description": "Heading text to extract (exact or substring match)."},
+				},
+			},
+		},
+		{
+			Name:        "read_image",
+			Description: "Read an existing image/diagram from the vault (<=2 MiB: png, jpg, webp, gif, avif) and return it as a native MCP image block for multimodal inspection (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"path"},
+				"properties": map[string]any{
+					"path": map[string]any{"type": "string", "description": "Relative path (e.g. 'Inbox/Ingest/Netflix tech stack.png') or attachment filename."},
+				},
+			},
+		},
+		{
+			Name:        "find_tasks",
+			Description: "Extract markdown checkbox tasks (- [ ] / - [x]) across notes, filtered by status, folder, or tag (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"status": map[string]any{"type": "string", "enum": []string{"open", "done", "all"}, "description": "Task status filter (default 'open')."},
+					"folder": map[string]any{"type": "string", "description": "Optional subfolder filter."},
+					"tag":    map[string]any{"type": "string", "description": "Optional tag filter."},
+					"limit":  map[string]any{"type": "integer", "description": "Max tasks to return (default 50, max 200)."},
+				},
+			},
+		},
+		{
+			Name:        "get_note_graph",
+			Description: "Return a 1- or 2-hop local knowledge graph around a note: outgoing wikilinks, backlinks, and notes sharing tags (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"note"},
+				"properties": map[string]any{
+					"note":  map[string]any{"type": "string", "description": "Relative path or note name."},
+					"depth": map[string]any{"type": "integer", "description": "Graph hop depth: 1 or 2 (default 1)."},
+				},
+			},
+		},
+		{
+			Name:        "list_templates",
+			Description: "List markdown templates stored in the Templates/ folder along with their contents (read-only).",
+			Annotations: readOnly,
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
 			Name:        "search_notes",
@@ -506,8 +710,26 @@ func toolCatalog() []toolDefinition {
 					"author":          map[string]any{"type": "string", "description": "Optional author name."},
 					"published":       map[string]any{"type": "string", "description": "Optional publication date."},
 					"description":     map[string]any{"type": "string", "description": "Optional short summary/description."},
-					"tags":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional list of tags."},
+					"tags":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional list of tags (auto-adds 'external' when source_url is provided)."},
+					"template":        map[string]any{"type": "string", "description": "Optional template name from Templates/ to prepend (e.g. 'Compare', 'Questions', 'Aside')."},
 					"download_images": map[string]any{"type": "boolean", "description": "Auto-download remote image URLs into Inbox/attachments/ and rewrite to ![[...]] wikilinks (default true)."},
+				},
+			},
+		},
+		{
+			Name:        "clip_url",
+			Description: "Fetch a public webpage (SSRF-safe, <=2 MiB HTML), convert to clean Markdown, localize images (<=2 MiB each) into Inbox/attachments/ as ![[...]] wikilinks, auto-tag #external, and save as a NEW note in Inbox/Clippings or Inbox/Ingest/Articles.",
+			Annotations: createOnly,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"url"},
+				"properties": map[string]any{
+					"url":             map[string]any{"type": "string", "description": "Public http(s) webpage URL to clip."},
+					"content_type":    map[string]any{"type": "string", "enum": []string{"clipping", "article"}, "description": "Destination folder: 'clipping' -> Inbox/Clippings (default), 'article' -> Inbox/Ingest/Articles."},
+					"title":           map[string]any{"type": "string", "description": "Optional title override (defaults to page title)."},
+					"tags":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional extra tags."},
+					"notes":           map[string]any{"type": "string", "description": "Optional agent summary/commentary prepended as a callout above the article."},
+					"download_images": map[string]any{"type": "boolean", "description": "Auto-download images into Inbox/attachments/ (default true)."},
 				},
 			},
 		},
