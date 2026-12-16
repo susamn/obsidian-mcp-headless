@@ -1,0 +1,63 @@
+package mcp
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"obsidian-mcp/internal/inbox"
+	"obsidian-mcp/internal/vault"
+)
+
+func TestMCPStreamableHTTPFlow(t *testing.T) {
+	vaultDir := t.TempDir()
+	stateDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(vaultDir, "Dashboard.md"), []byte("# Home\nWelcome to vault.\n"), 0644)
+
+	srv := NewServer(vault.NewReader(vaultDir), inbox.NewWriter(vaultDir, stateDir, 2*1024*1024, 10*1024*1024))
+
+	// Initialize
+	rec := postJSON(srv, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`)
+	if rec.Code != http.StatusOK || rec.Header().Get("Mcp-Session-Id") == "" {
+		t.Fatalf("initialize failed: code=%d session=%q body=%s", rec.Code, rec.Header().Get("Mcp-Session-Id"), rec.Body.String())
+	}
+
+	// Tools list
+	rec = postJSON(srv, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tools/list failed: %d", rec.Code)
+	}
+	var listResp struct {
+		Result struct {
+			Tools []toolDefinition `json:"tools"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if len(listResp.Result.Tools) != 10 {
+		t.Fatalf("expected 10 tools, got %d", len(listResp.Result.Tools))
+	}
+
+	// Read note
+	rec = postJSON(srv, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_note","arguments":{"path":"Dashboard"}}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Welcome to vault.") {
+		t.Fatalf("read_note failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Create inbox note
+	rec = postJSON(srv, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_inbox_note","arguments":{"content_type":"clipping","title":"MCP Spec","content":"Great spec.","source_url":"https://modelcontextprotocol.io"}}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Inbox/Clippings/MCP Spec.md") {
+		t.Fatalf("create_inbox_note failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func postJSON(h http.Handler, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
