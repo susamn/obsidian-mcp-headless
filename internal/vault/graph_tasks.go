@@ -81,6 +81,7 @@ func (r *Reader) GetVaultOverview() (VaultOverview, error) {
 			tagCounts[t]++
 		}
 		allNotes = append(allNotes, NoteSummary{
+			ID:         noteID(fm),
 			Path:       relPath,
 			Title:      noteTitle(relPath, fm),
 			ModifiedAt: info.ModTime().UTC().Format(time.RFC3339),
@@ -320,6 +321,7 @@ func (r *Reader) GetNoteGraph(noteRef string, depth int) (NoteGraph, error) {
 
 	return NoteGraph{
 		Center: NoteSummary{
+			ID:          center.ID,
 			Path:        center.Path,
 			Title:       center.Title,
 			ModifiedAt:  center.ModifiedAt,

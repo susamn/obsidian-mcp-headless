@@ -38,6 +38,7 @@ type FolderInfo struct {
 }
 
 type NoteSummary struct {
+	ID          string         `json:"id,omitempty"`
 	Path        string         `json:"path"`
 	Title       string         `json:"title"`
 	ModifiedAt  string         `json:"modified_at"`
@@ -47,6 +48,7 @@ type NoteSummary struct {
 }
 
 type NoteDetail struct {
+	ID          string         `json:"id,omitempty"`
 	Path        string         `json:"path"`
 	Title       string         `json:"title"`
 	ModifiedAt  string         `json:"modified_at"`
@@ -59,6 +61,7 @@ type NoteDetail struct {
 }
 
 type SearchHit struct {
+	ID         string   `json:"id,omitempty"`
 	Path       string   `json:"path"`
 	Title      string   `json:"title"`
 	Score      int      `json:"score"`
@@ -234,6 +237,7 @@ func (r *Reader) ListNotes(folder, tagFilter string, limit, offset int) ([]NoteS
 			return nil
 		}
 		all = append(all, NoteSummary{
+			ID:          noteID(fm),
 			Path:        relPath,
 			Title:       noteTitle(relPath, fm),
 			ModifiedAt:  info.ModTime().UTC().Format(time.RFC3339),
@@ -327,6 +331,7 @@ func (r *Reader) ReadNote(noteRef string, includeBacklinks bool) (NoteDetail, er
 		content = stripExcalidrawDrawingData(content)
 	}
 	detail := NoteDetail{
+		ID:          noteID(fm),
 		Path:        relPath,
 		Title:       noteTitle(relPath, fm),
 		ModifiedAt:  info.ModTime().UTC().Format(time.RFC3339),
@@ -341,6 +346,42 @@ func (r *Reader) ReadNote(noteRef string, includeBacklinks bool) (NoteDetail, er
 		detail.Backlinks = bl
 	}
 	return detail, nil
+}
+
+// ReadNoteByID finds and reads the exact markdown note whose YAML frontmatter `id` matches wantID.
+// Scans only the frontmatter header prefix of each file for fast, low-memory exact lookup.
+func (r *Reader) ReadNoteByID(wantID string, includeBacklinks bool) (NoteDetail, error) {
+	want := strings.ToLower(strings.TrimSpace(wantID))
+	if want == "" {
+		return NoteDetail{}, errors.New("note id is required")
+	}
+
+	var matches []string
+	err := r.walkMarkdown("", func(relPath string, d fs.DirEntry) error {
+		header, err := readLimited(filepath.Join(r.root, filepath.FromSlash(relPath)), 4096)
+		if err != nil {
+			return nil
+		}
+		fm, _ := parseFrontmatter(header)
+		if len(fm) == 0 {
+			return nil
+		}
+		if strings.ToLower(noteID(fm)) == want {
+			matches = append(matches, relPath)
+		}
+		return nil
+	})
+	if err != nil {
+		return NoteDetail{}, err
+	}
+	if len(matches) == 0 {
+		return NoteDetail{}, fmt.Errorf("no note found with frontmatter id %q", wantID)
+	}
+	if len(matches) > 1 {
+		sort.Strings(matches)
+		return NoteDetail{}, fmt.Errorf("duplicate note id %q found in multiple notes: %s", wantID, strings.Join(matches, ", "))
+	}
+	return r.ReadNote(matches[0], includeBacklinks)
 }
 
 func (r *Reader) SearchNotes(query, folder, tagFilter string, limit int) ([]SearchHit, error) {
@@ -417,6 +458,7 @@ func (r *Reader) SearchNotes(query, folder, tagFilter string, limit int) ([]Sear
 		}
 
 		hits = append(hits, SearchHit{
+			ID:         noteID(fm),
 			Path:       relPath,
 			Title:      title,
 			Score:      score,
@@ -477,6 +519,7 @@ func (r *Reader) QueryFrontmatter(field, value, folder string, limit int) ([]Not
 			return nil
 		}
 		results = append(results, NoteSummary{
+			ID:          noteID(fm),
 			Path:        relPath,
 			Title:       noteTitle(relPath, fm),
 			ModifiedAt:  info.ModTime().UTC().Format(time.RFC3339),
@@ -700,6 +743,21 @@ func noteTitle(relPath string, fm map[string]any) string {
 		}
 	}
 	return strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
+}
+
+func noteID(fm map[string]any) string {
+	if fm == nil {
+		return ""
+	}
+	for _, key := range []string{"id", "ID", "Id"} {
+		if raw, ok := fm[key]; ok && raw != nil {
+			s := strings.TrimSpace(fmt.Sprint(raw))
+			if s != "" && s != "<nil>" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func normalizeTag(tag string) string {
