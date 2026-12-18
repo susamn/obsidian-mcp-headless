@@ -46,8 +46,8 @@ sudo tailscale funnel --bg http://127.0.0.1:8765
 sudo loginctl enable-linger "$USER"
 
 # Verify
-curl -sS https://northstar.tail5306d3.ts.net/health
-curl -sS https://northstar.tail5306d3.ts.net/.well-known/oauth-protected-resource
+curl -sS https://<server>/health
+curl -sS https://<server>/.well-known/oauth-protected-resource
 ```
 
 ## Service Management (Daemon & Boot Startup)
@@ -125,14 +125,14 @@ When any notice is active, MCP tool responses include a top-level `"notice"` obj
 
 Credentials are stored in `~/.config/obsidian-mcp/env` (`chmod 600`):
 
-- **Endpoint URL:** `https://northstar.tail5306d3.ts.net/mcp`
-- **Claude.ai / ChatGPT Connectors:** Add custom MCP server URL `https://northstar.tail5306d3.ts.net/mcp` → complete browser OAuth approval with `OBSIDIAN_MCP_OAUTH_PASSWORD`.
+- **Endpoint URL:** `https://<server>/mcp`
+- **Claude.ai / ChatGPT Connectors:** Add custom MCP server URL `https://<server>/mcp` → complete browser OAuth approval with `OBSIDIAN_MCP_OAUTH_PASSWORD`.
 - **CLI / IDE / Custom Agents (Bearer token):**
   ```json
   {
     "mcpServers": {
       "obsidian": {
-        "url": "https://northstar.tail5306d3.ts.net/mcp",
+        "url": "https://<server>/mcp",
         "headers": {
           "Authorization": "Bearer <OBSIDIAN_MCP_BEARER_TOKEN>"
         }
